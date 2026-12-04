@@ -27,33 +27,61 @@ class Tray:
 
     def set_next(self, tray: Tray) -> Tray:
         """Link the next handler and return it (so that a.set_next(b).set_next(c) works)."""
-        raise NotImplementedError
+        self.next = tray
+        return tray
 
     def plan(self, amount: int) -> dict[int, int]:
-        """Return {denomination: notes} for ``amount`` without touching the counts.
+        """Return {denomination: notes} for ``amount`` without touching the counts."""
+        if amount == 0:
+            return {}
+        if amount < 0:
+            raise CannotDispenseError(f"Cannot dispense {amount}")
 
-        Take what you can from this tray and pass the rest to ``self.next``.
-        Raise CannotDispenseError if the chain cannot make the amount.
-        TODO: implement. Then make test_greedy_is_not_enough pass (see the README).
-        """
-        raise NotImplementedError
+        max_notes = min(amount // self.denomination, self.count)
+        for take in range(max_notes, -1, -1):
+            remainder = amount - take * self.denomination
+            if remainder == 0:
+                return {self.denomination: take} if take > 0 else {}
+            if self.next is not None:
+                try:
+                    sub_plan = self.next.plan(remainder)
+                    result = {self.denomination: take} if take > 0 else {}
+                    result.update(sub_plan)
+                    return result
+                except CannotDispenseError:
+                    continue
+
+        raise CannotDispenseError(f"Cannot dispense {amount}")
 
 
 class ATM:
-    """Builds the chain of trays, largest denomination first.
-
-    TODO: implement. withdraw() is all or nothing: on any error no note leaves the ATM.
-    """
+    """Builds the chain of trays, largest denomination first."""
 
     def __init__(self, cash: dict[int, int]):
-        raise NotImplementedError
+        self._trays: list[Tray] = [
+            Tray(denom, count) for denom, count in sorted(cash.items(), reverse=True)
+        ]
+        for i in range(len(self._trays) - 1):
+            self._trays[i].set_next(self._trays[i + 1])
 
     @property
     def balance(self) -> int:
-        raise NotImplementedError
+        return sum(t.denomination * t.count for t in self._trays)
 
     def notes(self) -> dict[int, int]:
-        raise NotImplementedError
+        return {t.denomination: t.count for t in self._trays}
 
     def withdraw(self, amount: int) -> dict[int, int]:
-        raise NotImplementedError
+        if amount <= 0:
+            raise ValueError("Withdrawal amount must be positive")
+        if amount > self.balance:
+            raise InsufficientFundsError("Insufficient funds in ATM")
+        if not self._trays:
+            raise CannotDispenseError("ATM has no trays")
+
+        dispense_plan = self._trays[0].plan(amount)
+        for tray in self._trays:
+            used = dispense_plan.get(tray.denomination, 0)
+            tray.count -= used
+
+        return dispense_plan
